@@ -6,7 +6,7 @@
 - [x] 泛型：从"盒子"类比讲通（含 extends 约束、keyof、默认类型、何时不用）
 - [x] interface vs type：何时用哪个（含声明合并、AI 过度可选坑）
 - [x] Utility Types（Partial/Pick/Omit/Record…）实战 + 真实踩坑
-- [ ] 基础类型与类型推断（更细展开，可后续）
+- [x] 基础类型与类型推断（字面量推断 / as const / unknown vs any / satisfies，2026-12-21 补）
 - [x] 类型收窄专题（typeof / in / 判别联合 / 类型谓词 / 断言函数 / 穷尽检查，2026-10-10 补）
 
 ---
@@ -137,3 +137,38 @@ function area(s: Shape): number {
 - 为什么 `?.` 不能收窄类型？（它就是取值语法，不构成类型守卫）
 
 > 我不确定之处：超大型联合（十几个变体）用判别字段还是 `in` 守卫，性能 / 可读性拐点在哪，我实战里 prefer 判别联合，但具体阈值没 Benchmark 过，上面是工程直觉。
+
+---
+
+## 5. 基础类型与类型推断：TS 自己会猜，别急着写满注解（⭐️）
+
+**一句话结论**：TS 的核心不是"给每个变量贴类型"，而是"从你的赋值和使用处把类型推出来"；只在推断不到的边界（函数入参、接口返回、空数组）补注解，别把 TS 当注释编辑器。
+
+🍳 **生活类比**：常去的快递点不用每次手写收件人。你把包裹递过去，看一眼里面的东西就知道是书还是杯子；只有第一次寄、或者箱子里混了东西，才需要你补一句说明。TS 的推断就是那个老快递员——初始化赋值、函数返回、回调参数，它基本都能猜对。
+
+🔍 **原理下沉**：
+- **变量推断**：`let n = 1` 推成 `number`，`const n = 1` 推成字面量 `1`（const 不能再赋值，字面量信息更有用）。`const arr = [1, 2]` 推成 `number[]`，不是元组；想要 `[1, 2]` 得 `as const`。
+- **放宽（widening）**：`let s = 'hello'` 是 string 而不是 `'hello'`，因为后面可能改成别的字符串；对象属性的字面量也会被放宽，除非 `as const`。`as const` 会把对象/数组变成 readonly + 字面量类型，代价是数组变只读，传给要求 `string[]` 的函数会报错。
+- **上下文推断**：`arr.map(x => x.toFixed(2))` 里的 `x` 不用标注，TS 从 `map` 的签名倒推；但把回调单独提出来存成变量，上下文没了，就得自己写 `x: number`。
+- **any / unknown / never**：`any` 直接关掉检查；`unknown` 是"类型安全版 any"，用之前必须先 `typeof` / `in` / 类型谓词收窄；`never` 表示"不可能的值"，用来做上一节那种穷尽检查。
+- **`satisfies`（TS 4.9+）**：既校验对象符合某类型，又保留推断出来的字面量精度。`const routes = { home: '/' } satisfies Record<string, string>` 之后 `routes.home` 还是 `'/'`；换成 `: Record<string, string>` 注解就会被放宽成 string。
+- **枚举**：数字 enum 会生成运行时对象，还带反向映射（`Color[0] === 'Red'`）；字符串 enum 没反向映射。纯前端常量更推荐 `const Color = { Red: 'red' } as const` 配 `type Color = typeof Color[keyof typeof Color]`，产物更小。
+
+🔁 **对比学习（props 默认值，Vue 和 React 并排）**：
+```vue
+<!-- Vue 3.5+：解构 props 用原生默认值，编译器自动转成 props.xxx -->
+<script setup lang="ts">
+const { count = 0 } = defineProps<{ count?: number }>()
+</script>
+```
+```tsx
+// React：函数组件上挂 defaultProps 已不推荐，用解构默认值 + 类型标注
+function Counter({ count = 0 }: { count?: number }) {
+  return <span>{count}</span>
+}
+```
+两处都靠"默认值"把可选 prop 在组件内部收窄成确定的 number，模板 / JSX 里不用到处 `count ?? 0`。
+
+💥 **我踩过的坑**：给一份配置对象加了 `as const`，结果它被推断成 readonly 元组，传给一个签名要求 `string[]` 的函数直接类型报错——`as const` 不是免费升级，它把可变性一起锁了。另一次把后端返回直接 `as any`，后面字段改名 TS 一声不吭。现在规矩：接口边界用 `unknown` 接，再写类型守卫或 schema 解析，不让 any 往业务层溜。
+
+🎯 **面试官可能追问**：`const x = 1` 和 `let x = 1` 推断出的类型一样吗？`any` 和 `unknown` 区别？`satisfies` 解决什么问题？`as const` 有什么副作用？
